@@ -14,7 +14,7 @@ A minimal personal coding agent in Python.
 - **Streaming First**: Tokens print as they arrive; no waiting for full responses
 - **Token Aware**: after every model call: context used (% and tokens / window), that call's output tokens, session input/output tokens and session cost, using provider-reported usage when available and tiktoken estimates otherwise
 - **Auto-Compaction**: History is summarized when the context passes 80% of the budget; your messages are kept word for word next to a handoff summary. Estimates include tool schemas and tool-call metadata, and the compaction request itself is bounded
-- **Browser Automation**: CloakBrowser stealth Chromium, headed (visible) in the agent and always humanized, launched lazily on first use. `BrowserManager(headless=True)` exists for batch callers outside the agent. Accessibility snapshots with element refs, diff snapshots after actions, dialog handling, iframes, tabs, persistent profiles with pinned fingerprints, and console/network inspection.
+- **Browser Automation**: CloakBrowser stealth Chromium, headless by default and always humanized, launched lazily on first use; `browser_profile` with `headed: true` relaunches it with a visible window. Accessibility snapshots with element refs, diff snapshots after actions, dialog handling, iframes, tabs, persistent profiles with pinned fingerprints, and console/network inspection.
 - **Native Desktop Automation**: Optional Cua Driver integration exposes native window discovery, accessibility-tree snapshots, screenshots, app launching, clicking, typing, keyboard, scrolling, dragging, and window actions. Accessibility element indices are the primary addressing mode; pixel coordinates are available as a fallback. Desktop tools are available to sub-agents and are loaded lazily when Cua Driver is installed.
 - **Skills**: Self-extensible skill system — the agent can create/load skills stored as `SKILL.md` files in the workspace's `skills/` directory
 - **Paste System**: Bracketed paste and Ctrl+V insert text as a `(Pasted Text #1)` token; Alt+V pastes a clipboard image as `(Pasted Image #1)`. Backspace removes a whole token. Copying never counts as pasting.
@@ -64,7 +64,7 @@ python -m cloakbrowser install
 
 On Windows the browser keeps Chromium's process sandbox on: CloakBrowser and Playwright both pass `--no-sandbox` (needed in Linux containers), which leaves renderers unsandboxed and shows an "unsupported command-line flag" bar in profile windows, so Kairos drops it. The fingerprint and bot-detection results are unchanged.
 
-Kairos always launches the browser headed and humanized; a browser tool fails with an installation message if CloakBrowser or its humanization layer is unavailable.
+Kairos launches the browser headless by default (`browser_profile ... headed: true` opens a window) and always humanized; a browser tool fails with an installation message if CloakBrowser or its humanization layer is unavailable.
 
 ## Configuration
 
@@ -236,7 +236,7 @@ Browser and desktop tools are off until needed: `enable_tools(group)` (`browser`
 
 ### Browser Tools
 
-The browser is a headed, humanized CloakBrowser that launches automatically on the first browser tool call. It passes bot detection (Cloudflare, reCAPTCHA, fingerprinting checks), and the system prompt tells the agent so. Snapshots are Playwright's AI accessibility snapshots: elements carry refs like `[ref=e12]` (`f1e12` inside iframes and after the page navigates), and tools take those refs. Every action returns the resulting page state: only the changed snapshot lines while the URL stays the same, the full snapshot after navigation, and a fresh full snapshot with any error.
+The browser is a humanized CloakBrowser, headless by default, that launches automatically on the first browser tool call. It passes bot detection (Cloudflare, reCAPTCHA, fingerprinting checks), and the system prompt tells the agent so. Snapshots are Playwright's AI accessibility snapshots: elements carry refs like `[ref=e12]` (`f1e12` inside iframes and after the page navigates), and tools take those refs. Every action returns the resulting page state: only the changed snapshot lines while the URL stays the same, the full snapshot after navigation, and a fresh full snapshot with any error.
 
 | Tool | Description |
 |------|-------------|
@@ -258,7 +258,7 @@ The browser is a headed, humanized CloakBrowser that launches automatically on t
 | `browser_handle_dialog(accept, prompt_text?)` | Answer an open alert/confirm/prompt |
 | `browser_console(index?, errors_only?, max_results?)` | Console messages and uncaught errors of the current page |
 | `browser_network(index?, filter?, max_results?)` | Network requests of the current tab (long URLs shortened in the middle); `index` shows headers and timing |
-| `browser_profile(action, name?, proxy?)` | `list` / `use <name>` / `ephemeral`; switching relaunches the browser |
+| `browser_profile(action, name?, proxy?, headed?)` | `list` / `use <name>` / `ephemeral`; switching relaunches the browser, with a visible window when `headed` is true (omitted: headless); `list` shows the current mode |
 | `browser_close()` | Close the browser; the next browser tool relaunches it |
 
 Browser features:
@@ -273,6 +273,7 @@ Browser features:
 - **Typed values**: after `browser_type` (and textboxes in `browser_fill_form`) Kairos waits up to 1 s for the field to show the typed text, so fields that apply their value late do not produce a false "unchanged" diff.
 - **Lazy launch and recovery**: the browser starts on the first call, a failed or cancelled launch (Esc, timeout) releases its profile and can be retried, closing the window by hand makes the next call relaunch, and a crashed tab is dropped so the next call opens a fresh one.
 - **Persistent profiles**: `browser_profile use <name>` keeps cookies and logins under `~/.cloak-browser-mcp/profiles/<name>` (or `CLOAKBROWSER_PROFILES_DIR`), the profiles of Claude Code's cloakbrowser MCP, and pins a fingerprint seed in that MCP's `.cloak-mcp.json`, so a logged-in identity always presents the same device in both tools. A profile can be open in only one browser at a time; a second conversation, or a profile already open in the MCP, gets a clear error.
+- **Closed when you leave**: when the last client of a conversation disconnects (you close the CLI), the gateway closes that conversation's browser, so its profile is free for Claude Code's cloakbrowser MCP. A run still going, or a wake run that starts while no client is connected, keeps it until that run ends. While a client stays connected the browser stays open however long the agent sits idle.
 - **New tabs**: when an action opens a tab, Kairos switches to it and says so.
 - **Console and network**: network requests are captured from tab creation with status, timing and headers. CloakBrowser suppresses the live console stream (enabling the CDP Runtime domain is a bot signal), so `browser_console` briefly enables it on demand, which makes Chrome replay the current page's console messages and uncaught exceptions.
 
@@ -364,7 +365,7 @@ python -m pytest tests                    # also runs the pytest-style gateway t
 python tests/run_gateway_tests.py         # dependency-light gateway checks
 ```
 
-The suites cover the provider adapters and key rotation, the agent loop (tool-chain repair, stops, compaction), the file tools, background sub-agents, terminals and the wake scheduler, the CLI in both modes (against a local gateway with a fake agent), web search, workspace folders, compaction and token accounting, chat storage, the gateway (including its cross-site and DNS-rebinding protection), desktop integration, and a real headed browser against local fixtures (`KAIROS_SKIP_BROWSER_TESTS=1` skips it; 254 unittest tests, 26 skipped). No test calls a live model.
+The suites cover the provider adapters and key rotation, the agent loop (tool-chain repair, stops, compaction), the file tools, background sub-agents, terminals and the wake scheduler, the CLI in both modes (against a local gateway with a fake agent), web search, workspace folders, compaction and token accounting, chat storage, the gateway (including its cross-site and DNS-rebinding protection), desktop integration, and a real (headless) browser against local fixtures (`KAIROS_SKIP_BROWSER_TESTS=1` skips it; 254 unittest tests, 26 skipped). No test calls a live model.
 
 ## License
 

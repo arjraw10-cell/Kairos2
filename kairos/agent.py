@@ -314,7 +314,7 @@ class Agent:
 
     BROWSER_PROMPT = (
         "## Browser Tools\n"
-        "The browser is a headed, humanized CloakBrowser. It launches automatically on the first browser tool call.\n"
+        "The browser is a humanized CloakBrowser, headless by default. It launches automatically on the first browser tool call.\n"
         "It passes bot detection (Cloudflare, reCAPTCHA, fingerprinting checks): its Chromium is patched at the source and every click, keystroke and scroll is humanized. Use it on sites that block scripts or plain HTTP fetches instead of giving up.\n"
         "1. `browser_navigate` opens a URL (or back / forward / reload), waits until the app has rendered (loading bars gone, content present) and returns an accessibility snapshot.\n"
         "2. Elements in the snapshot carry refs like [ref=e12]; refs inside iframes or after the page navigates look like f1e12. Pass them as `ref` to click/type/select/hover/drag. Always use refs from the latest snapshot.\n"
@@ -322,7 +322,7 @@ class Agent:
         "4. If an action opens an alert/confirm/prompt, the result says so; answer it with `browser_handle_dialog` before anything else.\n"
         "5. `browser_search_page` searches the whole page and returns each match with its ref and surrounding lines; use it on large pages. `browser_evaluate` reads anything else.\n"
         "6. `browser_screenshot` is for visual checks only; prefer snapshots for reading and acting.\n"
-        "7. Use `browser_profile use <name>` only when a task needs a login (profiles keep cookies and a fixed fingerprint, and are shared with the user's Claude Code browser, so a profile open there cannot be opened here); return with `browser_profile ephemeral`.\n"
+        "7. Use `browser_profile use <name>` only when a task needs a login (profiles keep cookies and a fixed fingerprint, and are shared with the user's Claude Code browser, so a profile open there cannot be opened here); return with `browser_profile ephemeral`. Pass `headed: true` with use/ephemeral to relaunch with a visible window (e.g. for the user to log in); omitting it returns to headless.\n"
         "8. A result starting with `Dialog open: ...` means a page dialog is open and the page behind it may ignore input. Clicking or typing into a target that is covered or inert is refused, naming the blocker (usually that dialog and its Close ref): close it first.\n\n"
     )
 
@@ -364,7 +364,7 @@ class Agent:
                "Use `web_search` for quick facts and current events. Use the browser for pages that need interaction, or when web_search is unavailable.\n\n") +
             "## Optional Tools\n"
             + ("Desktop tools (control native desktop apps through their accessibility tree and screenshots) are off until you call `enable_tools` with group \"desktop\"; its result explains how to use them.\n\n" if sub else
-               "Two tool groups are off until you call `enable_tools`, whose result explains how to use them: \"browser\" (a stealth, headed web browser for pages that need interaction or logins, and sites that block scripts) and \"desktop\" (control native desktop apps through their accessibility tree and screenshots).\n\n") +
+               "Two tool groups are off until you call `enable_tools`, whose result explains how to use them: \"browser\" (a stealth web browser for pages that need interaction or logins, and sites that block scripts) and \"desktop\" (control native desktop apps through their accessibility tree and screenshots).\n\n") +
             "## Environment\n"
             f"- OS: {platform.system()} {platform.release()}\n"
             f"- Shell: {shell}\n"
@@ -834,10 +834,11 @@ class Agent:
             }},
             {"type": "function", "function": {
                 "name": "browser_profile",
-                "description": "Persistent profiles keep logins, cookies and a fixed fingerprint, shared with Claude Code's cloakbrowser MCP (one browser per profile at a time). list shows them; use relaunches the browser in a profile (created if new); ephemeral relaunches with a throwaway session. proxy applies to the relaunch.",
+                "description": "Persistent profiles keep logins, cookies and a fixed fingerprint, shared with Claude Code's cloakbrowser MCP (one browser per profile at a time). list shows them; use relaunches the browser in a profile (created if new); ephemeral relaunches with a throwaway session. proxy applies to the relaunch. The browser is headless unless headed is true (a visible window, e.g. for the user to log in); omitting headed returns to headless.",
                 "parameters": {"type": "object", "properties": {
                     "action": {"type": "string", "enum": ["list", "use", "ephemeral"]},
                     "name": {"type": "string"}, "proxy": {"type": "string"},
+                    "headed": {"type": "boolean", "description": "use/ephemeral: true opens a visible window, false headless; omit for the default (headless)"},
                 }, "required": ["action"]},
             }},
             {"type": "function", "function": {
@@ -1003,7 +1004,7 @@ class Agent:
                 "description": (
                     "Turn on an optional tool group for the rest of the session; returns how to use it. "
                     + ("desktop: native desktop apps." if self._is_subagent else
-                       "browser: a headed web browser for pages that need interaction or logins. desktop: native desktop apps.")
+                       "browser: a stealth web browser for pages that need interaction or logins. desktop: native desktop apps.")
                 ),
                 "parameters": {
                     "type": "object",

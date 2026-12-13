@@ -51,6 +51,9 @@ class AgentRuntime:
     # Model settings chosen while the Agent was in use; applied before its
     # next run or compaction.
     pending_model_settings: dict[str, Any] | None = None
+    # Set when the conversation's last WebSocket subscriber left; the browser
+    # is then closed whenever no run is using it, until a client subscribes.
+    release_browser: bool = False
 
 
 class GatewayManager:
@@ -86,6 +89,7 @@ class GatewayManager:
         self._pending_runs: dict[str, deque[str]] = {}
         self._subscribers: dict[str, dict[str, tuple[asyncio.AbstractEventLoop, Callable[[dict[str, Any]], Awaitable[None]]]]] = {}
         self._subscribers_lock = threading.RLock()
+        self._release_tasks: set[asyncio.Task] = set()
         self._emit_locks: dict[str, threading.Lock] = {}
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, self.max_concurrent_runs),
@@ -538,14 +542,59 @@ class GatewayManager:
     def subscribe(self, conversation_id: str, subscriber_id: str, loop: asyncio.AbstractEventLoop, callback: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
         with self._subscribers_lock:
             self._subscribers.setdefault(conversation_id, {})[subscriber_id] = (loop, callback)
+        runtime = self.get_runtime(conversation_id)
+        if runtime:
+            with runtime.state_lock:
+                runtime.release_browser = False
 
     def unsubscribe(self, conversation_id: str, subscriber_id: str) -> None:
+        last = False
         with self._subscribers_lock:
             subscribers = self._subscribers.get(conversation_id)
             if subscribers:
                 subscribers.pop(subscriber_id, None)
                 if not subscribers:
                     self._subscribers.pop(conversation_id, None)
+                    last = True
+        runtime = self.get_runtime(conversation_id) if last else None
+        if runtime:
+            # The last client left (CLI closed or disconnected): close the
+            # browser so its profile is free for other tools (cloak-mcp).
+            with runtime.state_lock:
+                runtime.release_browser = True
+            self._schedule_browser_release(runtime)
+
+    def _schedule_browser_release(self, runtime: AgentRuntime) -> None:
+        with runtime.state_lock:
+            if not runtime.release_browser:
+                return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._release_browser(runtime))
+        self._release_tasks.add(task)  # asyncio keeps only weak references to tasks
+        task.add_done_callback(self._release_tasks.discard)
+
+    async def _release_browser(self, runtime: AgentRuntime) -> None:
+        """Close the browser of a conversation no client is subscribed to.
+        Holds the runtime's run lock, so it never closes under a run; a run
+        that ends while no client is subscribed schedules this again."""
+        async with runtime.lock:
+            with self._subscribers_lock:
+                if self._subscribers.get(runtime.conversation_id):
+                    return
+            with runtime.state_lock:
+                if not runtime.release_browser or runtime.closing:
+                    return
+            browser = getattr(runtime.agent, "browser_manager", None)
+            if browser is None or not getattr(browser, "is_open", False):
+                return
+            try:
+                await asyncio.to_thread(browser.close)
+                log.info("Closed the browser of %s: no client is connected", runtime.conversation_id)
+            except Exception:
+                log.exception("Failed to close the browser of %s", runtime.conversation_id)
 
     def events_after(self, conversation_id: str, after_event_id: int = 0) -> list[dict[str, Any]]:
         return self.repository.list_events(conversation_id, after_event_id)
@@ -817,6 +866,9 @@ class GatewayManager:
                     runtime.active_run_id = None
                     runtime.agent_active = False
                     runtime.last_activity = time.time()
+                # A run with no client subscribed (e.g. a wake run after the
+                # CLI closed) must not leave the browser holding its profile.
+                self._schedule_browser_release(runtime)
                 # Do not retain callbacks to a disconnected client.
                 for callback_name in (
                     "on_stream_start",

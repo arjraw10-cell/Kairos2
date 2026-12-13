@@ -191,13 +191,14 @@ class BrowserManagerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"CLOAKBROWSER_PROFILES_DIR": root}):
             other = BrowserManager()
             try:
-                self.assertIn("Relaunched in profile 'demo'", self.bm.profile("use", "demo"))
+                self.assertIn("Relaunched headed in profile 'demo'", self.bm.profile("use", "demo", headed=True))
+                self.assertIn("Active: demo, headed", self.bm.profile("list"))
                 seed = json.loads((Path(root) / "demo" / ".cloak-mcp.json").read_text())["seed"]
                 self.assertIsInstance(seed, int)
                 with self.assertRaises(RuntimeError) as cm:
                     other.profile("use", "demo")
                 self.assertIn("already open", str(cm.exception))
-                self.assertIn("ephemeral", self.bm.profile("ephemeral"))
+                self.assertIn("Relaunched headless in an ephemeral profile", self.bm.profile("ephemeral"))
             finally:
                 other.close()
 
@@ -471,7 +472,7 @@ class BrowserManagerUnitTests(unittest.TestCase):
         self.assertTrue(chromium.launched[0].closed, "a browser that finished launching after Esc is closed")
 
         other, _ = self.manager()  # another conversation in the same process
-        self.assertIn("Relaunched in profile 'work'", other.profile("use", "work"))
+        self.assertIn("Relaunched headless in profile 'work'", other.profile("use", "work"))
         other._reset()
 
     def test_failed_setup_after_launch_releases_the_profile_and_closes_it(self):

@@ -27,7 +27,7 @@ I'm deliberately putting the big build off until the Max plan is close to expiri
 - **One brain, many surfaces.** The gateway owns conversations, memory, tools and the browser. The CLI, desktop app and phone app are thin clients.
 - **Simple and fully understood.** Fewer, better tools. No feature I can't explain.
 - **Code, not MCP.** Capabilities are built into Kairos directly.
-- **Always headed and humanized** for the browser, as in the cloak-mcp rewrite.
+- **Always humanized** for the browser, headless by default with an opt-in window, as in cloak-mcp.
 
 ## Where it stands (October 2026)
 

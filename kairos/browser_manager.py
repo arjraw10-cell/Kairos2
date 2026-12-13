@@ -16,7 +16,7 @@ Design:
     ``snapshot(target=ref)`` reads one section.
   - Actions race against ``dialog`` events, so alert/confirm/prompt are reported
     to the agent instead of blocking or being silently dismissed.
-  - Always headed and always humanized (CloakBrowser human layer). Refs are
+  - Headless by default, always humanized (CloakBrowser human layer). Refs are
     resolved to element handles first, because CloakBrowser's humanized Locator
     methods cannot resolve ``aria-ref`` selectors; when its humanize engine
     cannot map a handle (iframes), the humanized page mouse/keyboard is used
@@ -361,11 +361,12 @@ class _Worker:
 
 
 class BrowserManager:
-    """One headed, humanized CloakBrowser session per agent."""
+    """One humanized CloakBrowser session per agent, headless unless asked for a window."""
 
-    def __init__(self, headless: bool = False):
-        # Headed by default (the agent's interactive browser). headless=True is
-        # for batch callers that run many instances and never look at them.
+    def __init__(self, headless: bool = True):
+        # Headless by default. browser_profile(headed=True) relaunches with a
+        # window (e.g. for the user to log in); omitting headed returns here.
+        self._default_headless = headless
         self._headless = headless
         self._worker = _Worker()
         self._lock = threading.Lock()
@@ -650,12 +651,15 @@ class BrowserManager:
             self._worker.stop()
         return "Browser closed."
 
-    def profile(self, action: str, name: Optional[str] = None, proxy: Optional[str] = None) -> str:
-        """list | use <name> | ephemeral. use/ephemeral relaunch the browser."""
+    def profile(self, action: str, name: Optional[str] = None, proxy: Optional[str] = None,
+                headed: Optional[bool] = None) -> str:
+        """list | use <name> | ephemeral. use/ephemeral relaunch the browser,
+        with a window if headed is True; None means the default (headless)."""
         if action == "list":
             root = profiles_root()
             names = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
-            active = self.profile_name or "(ephemeral)"
+            active = (self.profile_name or "(ephemeral)") + (
+                (", headless" if self._headless else ", headed") if self.is_open else "")
             listing = "\n".join(f"  {n}" for n in names) or "  (none)"
             return f"Active: {active}\nProfiles in {root}:\n{listing}"
         if action not in ("use", "ephemeral"):
@@ -671,9 +675,11 @@ class BrowserManager:
             await self._close()
             self._profile_dir = target
             self._proxy = proxy
+            self._headless = self._default_headless if headed is None else not headed
             await self._page()
             label = f"profile '{name}'" if target else "an ephemeral profile"
-            return f"Relaunched in {label}.\n\n{await self._state('page')}"
+            mode = "headless" if self._headless else "headed"
+            return f"Relaunched {mode} in {label}.\n\n{await self._state('page')}"
 
         return self._run(relaunch)
 
